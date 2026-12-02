@@ -1,0 +1,89 @@
+/**
+ * RGB + RYG LED Simple Pattern
+ */
+
+#include "halo.h"
+
+/* RGB LED */
+#define R_ON()  WRITE_REGISTER(0x10180400, 1)
+#define R_OFF() WRITE_REGISTER(0x10180400, 0)
+
+#define G_ON()  WRITE_REGISTER(0x10180100, 1)
+#define G_OFF() WRITE_REGISTER(0x10180100, 0)
+
+/* RYG LED */
+#define RYG_R_ON()  WRITE_REGISTER(0x10080004, 1)
+#define RYG_R_OFF() WRITE_REGISTER(0x10080004, 0)
+
+#define RYG_Y_ON()  WRITE_REGISTER(0x10080008, 1)
+#define RYG_Y_OFF() WRITE_REGISTER(0x10080008, 0)
+
+#define RYG_G_ON()  WRITE_REGISTER(0x10080010, 1)
+#define RYG_G_OFF() WRITE_REGISTER(0x10080010, 0)
+
+static void gpio_init(void)
+{
+    WRITE_REGISTER(0x100C0000, 0x07);
+    WRITE_REGISTER(0x101C0000, 0x01C0);
+}
+
+int fw_main(void)
+{
+    gpio_init();
+
+    while (1)
+    {
+        /* Red */
+        RYG_R_ON();
+        delay_us(500);
+        RYG_R_OFF();
+
+        /* Yellow */
+        RYG_Y_ON();
+        delay_us(1000);
+        RYG_Y_OFF();
+
+        /* Green */
+        RYG_G_ON();
+        delay_us(1500);
+        RYG_G_OFF();
+
+        /* RGB Red */
+        R_ON();
+        delay_us(500);
+        R_OFF();
+
+        /* RGB Green */
+        G_ON();
+        delay_us(1000);
+        G_OFF();
+
+        /* Red and Yellow */
+        RYG_R_ON();
+        RYG_Y_ON();
+        delay_us(500);
+        RYG_R_OFF();
+        RYG_Y_OFF();
+
+        /* Yellow and Green */
+        RYG_Y_ON();
+        RYG_G_ON();
+        delay_us(1000);
+        RYG_Y_OFF();
+        RYG_G_OFF();
+
+        /* All RYG ON */
+        RYG_R_ON();
+        RYG_Y_ON();
+        RYG_G_ON();
+        delay_us(1500);
+
+        /* All OFF */
+        RYG_R_OFF();
+        RYG_Y_OFF();
+        RYG_G_OFF();
+        delay_us(1000);
+    }
+
+    return 0;
+}
