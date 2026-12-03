@@ -1,0 +1,142 @@
+#include "halo.h"
+
+/* Select one tune */
+#define TUNE_IMPERIAL_MARCH
+// #define TUNE_ZELDA_LULLABY
+// #define TUNE_TETRIS
+
+/* PWM Registers */
+#define PWM_CH8_PERIOD  0x10400078
+#define PWM_CH8_ON_OFF  0x1040007C
+#define PWM_CH8_CTRL    0x10400070
+#define PWM_GLOBAL_CTRL 0x10400080
+
+/* RGB LED */
+#define R_ON()  WRITE_REGISTER(0x10180400, 1)
+#define G_OFF() WRITE_REGISTER(0x10180100, 0)
+
+/* Octave 5 @ 40 MHz timer clock */
+#define ARR_C5   76445
+#define ARR_CS5  72150
+#define ARR_D5   68105
+#define ARR_DS5  64283
+#define ARR_E5   60675
+#define ARR_F5   57269
+#define ARR_FS5  54054
+#define ARR_G5   51020
+#define ARR_GS5  48157
+#define ARR_A5   45455
+#define ARR_AS5  42903
+#define ARR_B5   40495
+
+/* Octave 6 @ 40 MHz timer clock */
+#define ARR_C6   38222
+#define ARR_CS6  36077
+#define ARR_D6   34052
+#define ARR_DS6  32141
+#define ARR_E6   30337
+#define ARR_F6   28635
+#define ARR_FS6  27027
+#define ARR_G6   25510
+#define ARR_GS6  24079
+#define ARR_A6   22727
+#define ARR_AS6  21452
+#define ARR_B6   20248
+
+/* Octave 7 @ 40 MHz timer clock */
+#define ARR_C7   19111
+#define ARR_CS7  18039
+#define ARR_D7   17026
+#define ARR_DS7  16071
+#define ARR_E7   15169
+#define ARR_F7   14317
+#define ARR_FS7  13514
+#define ARR_G7   12755
+#define ARR_GS7  12039
+#define ARR_A7   11364
+
+#define ARR_REST 0
+
+#define STEP_US 120000  /* 120 ms per beat unit (~125 BPM sixteenth note) */
+#define GAP_US   15000  /* 15 ms silence between notes for articulation */
+
+typedef struct {
+    unsigned int arr;
+    unsigned int steps;
+} Note;
+
+#if defined(TUNE_IMPERIAL_MARCH)
+static const Note melody[] = {
+    {ARR_A5, 4}, {ARR_A5, 4}, {ARR_A5, 4}, {ARR_F5, 3}, {ARR_C6, 1},
+    {ARR_A5, 4}, {ARR_F5, 3}, {ARR_C6, 1}, {ARR_A5, 8},
+    {ARR_E6, 4}, {ARR_E6, 4}, {ARR_E6, 4}, {ARR_F6, 3}, {ARR_C6, 1},
+    {ARR_GS5, 4}, {ARR_F5, 3}, {ARR_C6, 1}, {ARR_A5, 8},
+    {ARR_REST, 4}
+};
+#elif defined(TUNE_ZELDA_LULLABY)
+static const Note melody[] = {
+    {ARR_B5, 4}, {ARR_D6, 2}, {ARR_A5, 6},
+    {ARR_G5, 1}, {ARR_A5, 1}, {ARR_B5, 4}, {ARR_D6, 2}, {ARR_A5, 6},
+    {ARR_B5, 4}, {ARR_D6, 2}, {ARR_A6, 4}, {ARR_G6, 2},
+    {ARR_D6, 6}, {ARR_C6, 1}, {ARR_B5, 1}, {ARR_A5, 6},
+    {ARR_REST, 4}
+};
+#elif defined(TUNE_TETRIS)
+static const Note melody[] = {
+    {ARR_E6, 4}, {ARR_B5, 2}, {ARR_C6, 2}, {ARR_D6, 4}, {ARR_C6, 2}, {ARR_B5, 2},
+    {ARR_A5, 4}, {ARR_A5, 2}, {ARR_C6, 2}, {ARR_E6, 4}, {ARR_D6, 2}, {ARR_C6, 2},
+    {ARR_B5, 6}, {ARR_C6, 2}, {ARR_D6, 4}, {ARR_E6, 4},
+    {ARR_C6, 4}, {ARR_A5, 4}, {ARR_A5, 4}, {ARR_REST, 4}
+};
+#endif
+
+static void pwm_init(void)
+{
+    WRITE_REGISTER(PWM_GLOBAL_CTRL, 0x01);
+    WRITE_REGISTER(PWM_CH8_PERIOD, ARR_REST);
+    WRITE_REGISTER(PWM_CH8_ON_OFF, ARR_REST);
+    WRITE_REGISTER(PWM_CH8_CTRL, 0x02);
+}
+
+static void gpio_init(void)
+{
+    WRITE_REGISTER(0x100C0000, 0x07);
+    WRITE_REGISTER(0x101C0000, 0x01C0);
+}
+
+static void play_note(unsigned int arr, unsigned int steps)
+{
+    unsigned int total_us = STEP_US * steps;
+
+    if (arr == ARR_REST) {
+        WRITE_REGISTER(PWM_CH8_ON_OFF, 0);
+        delay_us(total_us);
+        return;
+    }
+
+    WRITE_REGISTER(PWM_CH8_PERIOD, arr);
+    WRITE_REGISTER(PWM_CH8_ON_OFF, arr / 2);
+    delay_us(total_us - GAP_US);
+
+    WRITE_REGISTER(PWM_CH8_ON_OFF, 0);
+    delay_us(GAP_US);
+}
+
+int fw_main(void)
+{
+    unsigned int count = sizeof(melody) / sizeof(melody[0]);
+    unsigned int i;
+
+    pwm_init();
+    gpio_init();
+    G_OFF();
+    R_ON();
+
+    while (1) {
+        for (i = 0; i < count; i++) {
+            play_note(melody[i].arr, melody[i].steps);
+        }
+    }
+
+    return 0;
+}
