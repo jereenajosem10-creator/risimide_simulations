@@ -1,0 +1,54 @@
+#include "halo.h"
+
+#define PWM_CH8_PERIOD  0x10400078
+#define PWM_CH8_ON_OFF  0x1040007C
+#define PWM_CH8_CTRL    0x10400070
+#define PWM_GLOBAL_CTRL 0x10400080
+
+#define R_ON()  WRITE_REGISTER(0x10180400, 1)
+#define G_OFF() WRITE_REGISTER(0x10180100, 0)
+
+#define A5  45455
+#define GS5 48158
+#define B5  40495
+#define C6  38223
+#define D6  34052
+#define DS6 32141
+#define E6  30337
+#define REST 0
+
+static void play_bell(unsigned int arr, unsigned int dur)
+{
+    if (!arr) { WRITE_REGISTER(PWM_CH8_ON_OFF, 0); delay_us(dur); return; }
+    WRITE_REGISTER(PWM_CH8_PERIOD, arr);
+    unsigned int step = dur / 10, duty = arr / 3;
+    for (int s = 0; s < 10; s++) {
+        WRITE_REGISTER(PWM_CH8_ON_OFF, duty);
+        delay_us(step);
+        duty = (duty * 7) / 10;
+    }
+    WRITE_REGISTER(PWM_CH8_ON_OFF, 0);
+    delay_us(15);
+}
+
+int fw_main(void)
+{
+    const unsigned int n[] = {
+        E6,DS6,E6,DS6,E6,B5,D6,C6,A5,REST, C6,E6,A5,B5,REST, E6,GS5,B5,C6,REST,
+        E6,DS6,E6,DS6,E6,B5,D6,C6,A5,REST, C6,E6,A5,B5,REST, E6,C6,B5,A5,REST
+    };
+    const unsigned short d[] = {
+        120,120,120,120,120,120,120,120,260,80, 120,120,120,260,80, 120,120,120,260,80,
+        120,120,120,120,120,120,120,120,260,80, 120,120,120,260,80, 120,120,120,360,400
+    };
+    WRITE_REGISTER(PWM_GLOBAL_CTRL, 0x01);
+    WRITE_REGISTER(PWM_CH8_CTRL, 0x02);
+    WRITE_REGISTER(0x100C0000, 0x07);
+    WRITE_REGISTER(0x101C0000, 0x01C0);
+    G_OFF(); R_ON();
+
+    while (1)
+        for (int i = 0; i < 40; i++)
+            play_bell(n[i], d[i]);
+    return 0;
+}
