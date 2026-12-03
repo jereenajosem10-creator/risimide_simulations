@@ -68,7 +68,7 @@
  
      delay_us(100);
  
-     WRITE_REGISTER(PWM_CH1_ON_OFF, 45560);//90 Degree
+     WRITE_REGISTER(PWM_CH1_ON_OFF, 45556);//90 Degree
      WRITE_REGISTER(PWM_CH1_CTRL, 0x02);
  
      while (1)
