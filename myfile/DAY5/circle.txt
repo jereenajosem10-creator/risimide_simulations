@@ -1,0 +1,422 @@
+#include "halo.h"
+#include <math.h>
+
+#define printf sim_printf
+extern int sim_printf(const char *fmt, ...);
+
+#define GPIO0_DIR  0x40000000
+#define GPIO0_IN   0x40000004
+#define GPIO0_OUT  0x40000008
+
+#define GPIO1_DIR  0x40000400
+#define GPIO1_IN   0x40000404
+#define GPIO1_OUT  0x40000408
+
+#define X_ENABLE   (1 << 0)
+#define X_DIR      (1 << 1)
+#define X_STEP_PIN (1 << 2)
+
+#define Z_ENABLE   (1 << 2)
+#define Z_DIR      (1 << 3)
+#define Z_STEP_PIN (1 << 4)
+
+#define X_HOME (1 << 3)
+#define X_END  (1 << 4)
+#define Z_HOME (1 << 5)
+#define Z_END  (1 << 6)
+
+#define DIR_END  1
+#define DIR_HOME 0
+
+#define CENTER_X 600
+#define CENTER_Z 500
+#define RADIUS   100
+
+#define POINTS 360
+#define MAX_STEPS 100000
+#define PI 3.14159265
+
+unsigned int out0 = 0;
+unsigned int out1 = 0;
+
+int x_position = 0;
+int z_position = 0;
+
+void delay_motor(void)
+{
+    volatile int i;
+    for (i = 0; i < 500; i++);
+}
+
+int round_step(double value)
+{
+    if (value >= 0)
+        return (int)(value + 0.5);
+
+    return (int)(value - 0.5);
+}
+
+/* Move an axis until its limit sensor is reached */
+int move_until_limit(
+    unsigned int out_reg,
+    unsigned int in_reg,
+    unsigned int *out,
+    unsigned int dir_mask,
+    unsigned int step_mask,
+    unsigned int limit_mask,
+    int direction,
+    int *reached)
+{
+    int i, moved = 0;
+
+    *reached = 0;
+
+    if (direction == DIR_END)
+        *out |= dir_mask;
+    else
+        *out &= ~dir_mask;
+
+    WRITE_REGISTER(out_reg, *out);
+
+    for (i = 0; i < MAX_STEPS; i++)
+    {
+        if (READ_REGISTER(in_reg) & limit_mask)
+        {
+            *reached = 1;
+            break;
+        }
+
+        *out |= step_mask;
+        WRITE_REGISTER(out_reg, *out);
+        delay_motor();
+
+        *out &= ~step_mask;
+        WRITE_REGISTER(out_reg, *out);
+        delay_motor();
+
+        moved++;
+    }
+
+    return moved;
+}
+
+/* Move an axis by a specified number of steps */
+int move_axis_steps(
+    unsigned int out_reg,
+    unsigned int in_reg,
+    unsigned int *out,
+    unsigned int dir_mask,
+    unsigned int step_mask,
+    unsigned int limit_mask,
+    int direction,
+    int steps)
+{
+    int i, moved = 0;
+
+    if (direction == DIR_END)
+        *out |= dir_mask;
+    else
+        *out &= ~dir_mask;
+
+    WRITE_REGISTER(out_reg, *out);
+
+    for (i = 0; i < steps; i++)
+    {
+        if (READ_REGISTER(in_reg) & limit_mask)
+            break;
+
+        *out |= step_mask;
+        WRITE_REGISTER(out_reg, *out);
+        delay_motor();
+
+        *out &= ~step_mask;
+        WRITE_REGISTER(out_reg, *out);
+        delay_motor();
+
+        moved++;
+    }
+
+    return moved;
+}
+
+/* Move X and Z together */
+int move_relative(int dx, int dz)
+{
+    int ax, az, total;
+    int xs, zs;
+    int x_dir, z_dir;
+    int x_sign, z_sign;
+    int i, x_done = 0, z_done = 0;
+    int x_acc = 0, z_acc = 0;
+
+    ax = (dx >= 0) ? dx : -dx;
+    az = (dz >= 0) ? dz : -dz;
+
+    x_sign = (dx >= 0) ? 1 : -1;
+    z_sign = (dz >= 0) ? 1 : -1;
+
+    x_dir = (dx >= 0) ? DIR_END : DIR_HOME;
+    z_dir = (dz >= 0) ? DIR_END : DIR_HOME;
+
+    total = (ax > az) ? ax : az;
+
+    if (total == 0)
+        return 1;
+
+    if (x_dir == DIR_END)
+        out0 |= X_DIR;
+    else
+        out0 &= ~X_DIR;
+
+    if (z_dir == DIR_END)
+        out1 |= Z_DIR;
+    else
+        out1 &= ~Z_DIR;
+
+    WRITE_REGISTER(GPIO0_OUT, out0);
+    WRITE_REGISTER(GPIO1_OUT, out1);
+
+    for (i = 0; i < total; i++)
+    {
+        xs = 0;
+        zs = 0;
+
+        x_acc += ax;
+        z_acc += az;
+
+        if (x_acc >= total)
+        {
+            x_acc -= total;
+            xs = 1;
+        }
+
+        if (z_acc >= total)
+        {
+            z_acc -= total;
+            zs = 1;
+        }
+
+        /* Check both limits before generating pulses */
+        if (xs)
+        {
+            unsigned int s = READ_REGISTER(GPIO0_IN);
+
+            if ((x_dir == DIR_HOME && (s & X_HOME)) ||
+                (x_dir == DIR_END && (s & X_END)))
+                break;
+        }
+
+        if (zs)
+        {
+            unsigned int s = READ_REGISTER(GPIO1_IN);
+
+            if ((z_dir == DIR_HOME && (s & Z_HOME)) ||
+                (z_dir == DIR_END && (s & Z_END)))
+                break;
+        }
+
+        if (xs)
+        {
+            out0 |= X_STEP_PIN;
+            WRITE_REGISTER(GPIO0_OUT, out0);
+        }
+
+        if (zs)
+        {
+            out1 |= Z_STEP_PIN;
+            WRITE_REGISTER(GPIO1_OUT, out1);
+        }
+
+        delay_motor();
+
+        if (xs)
+        {
+            out0 &= ~X_STEP_PIN;
+            WRITE_REGISTER(GPIO0_OUT, out0);
+            x_done++;
+        }
+
+        if (zs)
+        {
+            out1 &= ~Z_STEP_PIN;
+            WRITE_REGISTER(GPIO1_OUT, out1);
+            z_done++;
+        }
+
+        delay_motor();
+    }
+
+    /* Update actual position from completed pulses */
+    x_position += x_sign * x_done;
+    z_position += z_sign * z_done;
+
+    return (x_done == ax && z_done == az);
+}
+
+void fw_main(void)
+{
+    int x_travel, z_travel;
+    int x_reached, z_reached;
+    int i;
+    int target_x, target_z;
+    int dx, dz;
+    double angle;
+
+    /* Configure GPIO */
+    WRITE_REGISTER(GPIO0_DIR, 0x07);
+    WRITE_REGISTER(GPIO1_DIR, 0x1C);
+
+    out0 = X_ENABLE;
+    out1 = Z_ENABLE;
+
+    WRITE_REGISTER(GPIO0_OUT, out0);
+    WRITE_REGISTER(GPIO1_OUT, out1);
+
+    delay_motor();
+
+    /* STEP 1: Home X axis */
+    printf("Homing X axis...\n");
+
+    move_until_limit(
+        GPIO0_OUT, GPIO0_IN, &out0,
+        X_DIR, X_STEP_PIN, X_HOME,
+        DIR_HOME, &x_reached);
+
+    if (!x_reached)
+    {
+        printf("ERROR: X HOME not reached\n");
+        while (1) delay_us(10);
+    }
+
+    /* STEP 2: Home Z axis */
+    printf("Homing Z axis...\n");
+
+    move_until_limit(
+        GPIO1_OUT, GPIO1_IN, &out1,
+        Z_DIR, Z_STEP_PIN, Z_HOME,
+        DIR_HOME, &z_reached);
+
+    if (!z_reached)
+    {
+        printf("ERROR: Z HOME not reached\n");
+        while (1) delay_us(10);
+    }
+
+    x_position = 0;
+    z_position = 0;
+
+    /* STEP 3: Measure X travel */
+    printf("Measuring X travel...\n");
+
+    x_travel = move_until_limit(
+        GPIO0_OUT, GPIO0_IN, &out0,
+        X_DIR, X_STEP_PIN, X_END,
+        DIR_END, &x_reached);
+
+    if (!x_reached || x_travel <= 0)
+    {
+        printf("ERROR: X END not reached\n");
+        while (1) delay_us(10);
+    }
+
+    /* Return X to HOME */
+    if (move_axis_steps(
+        GPIO0_OUT, GPIO0_IN, &out0,
+        X_DIR, X_STEP_PIN, X_HOME,
+        DIR_HOME, x_travel) != x_travel)
+    {
+        printf("ERROR: X return failed\n");
+        while (1) delay_us(10);
+    }
+
+    /* STEP 4: Measure Z travel */
+    printf("Measuring Z travel...\n");
+
+    z_travel = move_until_limit(
+        GPIO1_OUT, GPIO1_IN, &out1,
+        Z_DIR, Z_STEP_PIN, Z_END,
+        DIR_END, &z_reached);
+
+    if (!z_reached || z_travel <= 0)
+    {
+        printf("ERROR: Z END not reached\n");
+        while (1) delay_us(10);
+    }
+
+    /* Return Z to HOME */
+    if (move_axis_steps(
+        GPIO1_OUT, GPIO1_IN, &out1,
+        Z_DIR, Z_STEP_PIN, Z_HOME,
+        DIR_HOME, z_travel) != z_travel)
+    {
+        printf("ERROR: Z return failed\n");
+        while (1) delay_us(10);
+    }
+
+    x_position = 0;
+    z_position = 0;
+
+    printf("X travel = %d steps\n", x_travel);
+    printf("Z travel = %d steps\n", z_travel);
+
+    /* STEP 5: Check circle boundaries */
+    if (CENTER_X - RADIUS <= 0 ||
+        CENTER_X + RADIUS >= x_travel ||
+        CENTER_Z - RADIUS <= 0 ||
+        CENTER_Z + RADIUS >= z_travel)
+    {
+        printf("ERROR: Circle does not fit in drawing area\n");
+        while (1) delay_us(10);
+    }
+
+    /* STEP 6: Move to circle centre (6,5) */
+    printf("Moving to centre (6,5)...\n");
+
+    if (!move_relative(CENTER_X, CENTER_Z))
+    {
+        printf("ERROR: Cannot reach centre\n");
+        while (1) delay_us(10);
+    }
+
+    /* STEP 7: Move to starting point (7,5) */
+    if (!move_relative(RADIUS, 0))
+    {
+        printf("ERROR: Cannot reach starting point\n");
+        while (1) delay_us(10);
+    }
+
+    /* STEP 8: Draw complete circle */
+    printf("Drawing circle...\n");
+
+    for (i = 1; i <= POINTS; i++)
+    {
+        angle = (2.0 * PI * i) / POINTS;
+
+        target_x = CENTER_X +
+                   round_step(RADIUS * cos(angle));
+
+        target_z = CENTER_Z +
+                   round_step(RADIUS * sin(angle));
+
+        dx = target_x - x_position;
+        dz = target_z - z_position;
+
+        if (!move_relative(dx, dz))
+        {
+            printf("ERROR: Circle movement stopped\n");
+            printf("X position = %d\n", x_position);
+            printf("Z position = %d\n", z_position);
+
+            while (1) delay_us(10);
+        }
+    }
+
+    printf("Circle drawing completed!\n");
+    printf("Centre = (6,5)\n");
+    printf("Radius = 1 cm\n");
+    printf("Diameter = 2 cm\n");
+
+    while (1)
+        delay_us(10);
+}
+
